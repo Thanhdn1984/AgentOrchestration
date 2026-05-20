@@ -10,6 +10,19 @@ class TestConfig:
         assert config.get("app.name") == "test"
         assert config.get("app.port") == 8080
 
+
+    def test_load_malformed_json_includes_path_line_and_column(self, tmp_path):
+        config_file = tmp_path / "bad.json"
+        config_file.write_text('{"app": {"name": "test",}}')
+
+        with pytest.raises(ValueError) as exc_info:
+            Config(str(config_file))
+
+        message = str(exc_info.value)
+        assert str(config_file) in message
+        assert "line" in message
+        assert "column" in message
+
     def test_default_value(self):
         config = Config()
         assert config.get("nonexistent.key", "default") == "default"
