@@ -31,6 +31,20 @@ class TestMetricsCollector:
         duration = self.metrics.stop_timer("operation")
         assert duration > 0.005
 
+    def test_observe_rejects_non_numeric_values(self):
+        with pytest.raises(TypeError, match="Histogram observations must be numeric"):
+            self.metrics.observe("response.time", "slow")
+
+        with pytest.raises(TypeError, match="Histogram observations must be numeric"):
+            self.metrics.observe("response.time", None)
+
+    def test_stop_timer_records_duration_without_reentering_lock(self):
+        self.metrics.start_timer("operation")
+        duration = self.metrics.stop_timer("operation")
+        assert duration > 0
+        snapshot = self.metrics.snapshot()
+        assert snapshot["histograms"]["operation"]["count"] == 1
+
 # 2019-07-16T09:29:21 update
 
 # 2019-09-09T13:35:42 update
