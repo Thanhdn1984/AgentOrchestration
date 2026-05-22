@@ -2,8 +2,11 @@
 
 import asyncio
 import heapq
+import logging
 import time
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 from uuid import uuid4
 
 
@@ -20,6 +23,27 @@ class PriorityQueue:
         if self._queue:
             return heapq.heappop(self._queue)[2]
         return None
+
+    def pop_ready(self, now: Optional[float] = None) -> Optional[Any]:
+        if now is None:
+            now = time.time()
+
+        deferred = []
+        ready_item = None
+        while self._queue:
+            entry = heapq.heappop(self._queue)
+            item = entry[2]
+            run_at = item.get("run_at") if isinstance(item, dict) else None
+            if run_at is not None and run_at > now:
+                deferred.append(entry)
+                logger.info("scheduler: deferred delayed task during ready scan")
+                continue
+            ready_item = item
+            break
+
+        for entry in deferred:
+            heapq.heappush(self._queue, entry)
+        return ready_item
 
     def peek(self) -> Optional[Any]:
         if self._queue:
@@ -51,7 +75,13 @@ class TaskScheduler:
     def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["enqueued_at"] = time.time()
+        task["retries"] = 0
+        task["run_at"] = time.time() + delay
+
+        if queue not in self._queues:
+            self._queues[queue] = PriorityQueue()
+        self._queues[queue].push(task, priority)
         return task_id
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
@@ -63,7 +93,7 @@ class TaskScheduler:
                 self.enqueue(task, queue)
 
         if queue in self._queues and len(self._queues[queue]) > 0:
-            task = self._queues[queue].pop()
+            task = self._queues[queue].pop_ready(now)
             if task:
                 self._in_flight[task["id"]] = task
                 return task

@@ -36,6 +36,15 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
 
+    def test_delayed_high_priority_task_does_not_block_ready_task(self, caplog):
+        self.scheduler.schedule({"type": "delayed"}, delay=60, priority=10)
+        self.scheduler.enqueue({"type": "ready"}, priority=1)
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue())
+        assert task["type"] == "ready"
+        assert task["id"] in self.scheduler._in_flight
+        assert "scheduler: deferred delayed task during ready scan" in caplog.text
+
 # 2019-01-09T19:07:03 update
 
 # 2019-02-18T12:30:02 update
