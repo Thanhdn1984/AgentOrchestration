@@ -7,6 +7,20 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
+SSE_CONTENT_TYPE = "text/event-stream"
+SSE_COMPRESSION_HEADER = "x-accel-buffering"
+
+def is_sse_request(request: Request) -> bool:
+    accept = request.headers.get("accept", "")
+    return any(part.split(";", 1)[0].strip().lower() == SSE_CONTENT_TYPE for part in accept.split(","))
+
+def mark_sse_uncompressed(response: Response) -> Response:
+    response.headers.setdefault("Cache-Control", "no-cache")
+    response.headers[SSE_COMPRESSION_HEADER] = "no"
+    response.headers["Content-Encoding"] = "identity"
+    response.headers["Vary"] = "Accept"
+    return response
+
 logger = logging.getLogger(__name__)
 
 
@@ -45,10 +59,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 class LoggingMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
         start = time.time()
-        response = await call_next(request)
-        duration = time.time() - start
-        logger.info(f"{request.method} {request.url.path} {response.status_code} {duration:.3f}s")
-        return response
+        try:
+            response = await call_next(request)
+            if is_sse_request(request):
+                mark_sse_uncompressed(response)
+            return response
+        except Exception:
+            logger.exception("%s %s middleware error", request.method, request.url.path)
+            raise
+        finally:
+            duration = time.time() - start
+            status = locals().get("response").status_code if "response" in locals() else "error"
+            logger.info(f"{request.method} {request.url.path} {status} {duration:.3f}s")
 
 # 2019-03-01T18:35:19 update
 
