@@ -61,6 +61,20 @@ class AgentRegistry:
         self._agents[agent_id]["updated_at"] = time.time()
         return True
 
+    def update_configs(self, configs: Dict[str, Dict]) -> bool:
+        if not configs:
+            return False
+        if any(agent_id not in self._agents for agent_id in configs):
+            return False
+        if any(not isinstance(config, dict) for config in configs.values()):
+            return False
+
+        timestamp = time.time()
+        for agent_id, config in configs.items():
+            self._agents[agent_id]["config"] = config
+            self._agents[agent_id]["updated_at"] = timestamp
+        return True
+
     def delete(self, agent_id: str) -> bool:
         if agent_id not in self._agents:
             return False
