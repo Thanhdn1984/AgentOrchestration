@@ -1,4 +1,5 @@
 import pytest
+import time
 from src.orchestrator.scheduler import TaskScheduler
 
 
@@ -35,6 +36,24 @@ class TestTaskScheduler:
         import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
+
+    def test_retry_uses_scheduled_backoff_not_immediate_requeue(self, monkeypatch):
+        self.scheduler._retry_base_delay = 10
+        self.scheduler._retry_jitter = 0
+        self.scheduler.enqueue({"type": "test"})
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue())
+
+        assert self.scheduler.fail(task["id"])
+        assert asyncio.run(self.scheduler.dequeue()) is None
+        assert len(self.scheduler._scheduled) == 1
+
+        original_time = time.time
+        monkeypatch.setattr(time, "time", lambda: original_time() + 11)
+        retried = asyncio.run(self.scheduler.dequeue())
+        assert retried is not None
+        assert retried["id"] == task["id"]
+        assert retried["retries"] == 1
 
 # 2019-01-09T19:07:03 update
 

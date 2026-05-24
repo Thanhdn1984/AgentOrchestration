@@ -2,6 +2,7 @@
 
 import asyncio
 import heapq
+import random
 import time
 from typing import Any, Dict, Optional
 from uuid import uuid4
@@ -33,9 +34,11 @@ class PriorityQueue:
 class TaskScheduler:
     def __init__(self):
         self._queues: Dict[str, PriorityQueue] = {}
-        self._scheduled: Dict[str, float] = {}
+        self._scheduled: Dict[str, Dict] = {}
         self._in_flight: Dict[str, Dict] = {}
         self._max_retries = 3
+        self._retry_base_delay = 1.0
+        self._retry_jitter = 0.25
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
@@ -51,16 +54,29 @@ class TaskScheduler:
     def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["enqueued_at"] = time.time()
+        task["retries"] = task.get("retries", 0)
+        task["priority"] = priority
+        self._scheduled[task_id] = {
+            "ready_at": time.time() + delay,
+            "task": task,
+            "queue": queue,
+            "priority": priority,
+        }
         return task_id
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
         now = time.time()
-        expired = [tid for tid, t in self._scheduled.items() if t <= now]
+        expired = [tid for tid, entry in self._scheduled.items() if entry["ready_at"] <= now]
         for tid in expired:
-            task = self._scheduled.pop(tid)
+            entry = self._scheduled.pop(tid)
+            task = entry["task"]
             if task:
-                self.enqueue(task, queue)
+                scheduled_queue = entry.get("queue", queue)
+                scheduled_priority = entry.get("priority", task.get("priority", 0))
+                if scheduled_queue not in self._queues:
+                    self._queues[scheduled_queue] = PriorityQueue()
+                self._queues[scheduled_queue].push(task, scheduled_priority)
 
         if queue in self._queues and len(self._queues[queue]) > 0:
             task = self._queues[queue].pop()
@@ -77,7 +93,9 @@ class TaskScheduler:
         if task:
             task["retries"] += 1
             if task["retries"] < self._max_retries:
-                self.enqueue(task, queue, priority=task.get("priority", 0))
+                delay = self._retry_base_delay * (2 ** (task["retries"] - 1))
+                jitter = random.uniform(0, self._retry_jitter)
+                self.schedule(task, delay + jitter, queue, priority=task.get("priority", 0))
                 return True
         return False
 
