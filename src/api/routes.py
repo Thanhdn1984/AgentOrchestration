@@ -9,6 +9,28 @@ router = APIRouter()
 registry = AgentRegistry()
 
 
+
+WEBHOOK_TEST_SECRET_FIELDS = {"secret", "token", "api_key", "authorization"}
+
+def _redact_internal_fields(payload: Dict) -> Dict:
+    return {k: v for k, v in payload.items() if k not in WEBHOOK_TEST_SECRET_FIELDS}
+
+@router.post("/webhooks/test-delivery")
+async def test_webhook_delivery(endpoint_url: str, workspace_id: str, payload: Optional[Dict] = None):
+    if not endpoint_url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Invalid endpoint URL")
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="workspace_id is required")
+
+    safe_payload = _redact_internal_fields(payload or {})
+    return {
+        "status": "accepted",
+        "workspace_id": workspace_id,
+        "endpoint_url": endpoint_url,
+        "payload": safe_payload,
+        "test_delivery": True,
+    }
+
 @router.get("/agents")
 async def list_agents(status: Optional[str] = None, group: Optional[str] = None):
     status_filter = AgentStatus(status) if status else None
