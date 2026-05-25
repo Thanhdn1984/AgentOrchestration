@@ -5,6 +5,10 @@ import json
 from typing import Any, Dict, Optional
 
 
+class ConfigError(ValueError):
+    """Raised when configuration values are inconsistent."""
+
+
 class Config:
     def __init__(self, config_path: Optional[str] = None):
         self._data: Dict[str, Any] = {}
@@ -32,6 +36,39 @@ class Config:
             current = current[part]
         current[parts[-1]] = value
 
+    def validate_ingress_timeouts(self) -> None:
+        """Fail fast if ingress can time out healthy heartbeat updates."""
+        heartbeat_interval = self._get_positive_number("worker.heartbeat_interval_seconds")
+        retry_window = self._get_positive_number("worker.retry_window_seconds")
+        ingress_timeout = self._get_positive_number("ingress.timeout_seconds")
+        minimum_timeout = max(heartbeat_interval, retry_window)
+        if ingress_timeout <= minimum_timeout:
+            raise ConfigError(
+                "ingress.timeout_seconds must be greater than both "
+                "worker.heartbeat_interval_seconds and worker.retry_window_seconds"
+            )
+
+    def apply_ingress_timeout_defaults(self) -> None:
+        """Derive ingress timeout from heartbeat/retry config when unset."""
+        if self.get("ingress.timeout_seconds") is not None:
+            self.validate_ingress_timeouts()
+            return
+        heartbeat_interval = self._get_positive_number("worker.heartbeat_interval_seconds")
+        retry_window = self._get_positive_number("worker.retry_window_seconds")
+        self.set("ingress.timeout_seconds", max(heartbeat_interval, retry_window) + 1)
+
+    def _get_positive_number(self, key: str) -> float:
+        value = self.get(key)
+        if isinstance(value, bool) or value is None:
+            raise ConfigError(f"{key} must be a positive number")
+        try:
+            number = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ConfigError(f"{key} must be a positive number") from exc
+        if number <= 0:
+            raise ConfigError(f"{key} must be a positive number")
+        return number
+
     def get(self, key: str, default: Any = None) -> Any:
         parts = key.split(".")
         current = self._data
@@ -49,115 +86,3 @@ class Config:
 
     def to_dict(self) -> Dict:
         return self._data
-
-# 2019-03-14T15:29:32 update
-
-# 2019-05-06T15:01:41 update
-
-# 2019-07-12T09:57:32 update
-
-# 2019-08-30T16:15:51 update
-
-# 2019-08-30T19:29:48 update
-
-# 2019-11-29T18:40:08 update
-
-# 2020-01-06T17:10:44 update
-
-# 2020-01-23T10:35:15 update
-
-# 2020-04-27T16:39:24 update
-
-# 2020-05-26T16:41:05 update
-
-# 2020-07-19T11:00:28 update
-
-# 2021-02-26T14:06:47 update
-
-# 2021-04-25T15:41:25 update
-
-# 2021-05-03T10:13:52 update
-
-# 2021-05-25T19:02:26 update
-
-# 2021-07-20T13:34:30 update
-
-# 2021-09-23T13:29:24 update
-
-# 2021-11-12T13:25:31 update
-
-# 2022-01-07T11:55:24 update
-
-# 2022-03-08T17:13:29 update
-
-# 2022-03-09T12:33:27 update
-
-# 2022-03-24T14:25:02 update
-
-# 2022-04-12T20:49:22 update
-
-# 2022-04-13T15:58:33 update
-
-# 2022-06-03T19:19:58 update
-
-# 2022-09-27T19:11:22 update
-
-# 2022-11-16T19:38:41 update
-
-# 2022-12-19T10:51:08 update
-
-# 2022-12-24T10:03:34 update
-
-# 2023-01-05T20:57:10 update
-
-# 2023-02-02T10:54:16 update
-
-# 2023-02-07T11:41:49 update
-
-# 2023-02-24T17:40:44 update
-
-# 2023-03-31T13:02:20 update
-
-# 2023-05-29T19:56:24 update
-
-# 2023-09-16T09:50:57 update
-
-# 2023-11-22T08:33:39 update
-
-# 2023-12-28T20:23:43 update
-
-# 2024-02-19T11:33:12 update
-
-# 2024-05-09T14:00:07 update
-
-# 2024-06-28T11:57:44 update
-
-# 2024-09-05T13:13:46 update
-
-# 2024-09-06T09:08:29 update
-
-# 2024-09-08T20:18:45 update
-
-# 2024-10-09T08:26:36 update
-
-# 2024-11-28T15:26:38 update
-
-# 2024-12-04T19:45:11 update
-
-# 2025-03-07T15:33:54 update
-
-# 2025-07-11T11:44:03 update
-
-# 2025-08-06T12:39:27 update
-
-# 2025-09-17T08:36:34 update
-
-# 2025-10-08T10:41:39 update
-
-# 2025-10-20T15:13:02 update
-
-# 2026-01-12T19:44:27 update
-
-# 2026-02-06T14:54:33 update
-
-# 2026-04-10T20:09:37 update
