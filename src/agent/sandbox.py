@@ -7,6 +7,14 @@ from typing import Dict, Optional
 from pathlib import Path
 
 
+def _directory_size(path: Path) -> int:
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file():
+            total += item.stat().st_size
+    return total
+
+
 class ResourceLimits:
     def __init__(self, cpu_time: int = 60, memory_mb: int = 512, disk_mb: int = 100):
         self.cpu_time = cpu_time
@@ -23,7 +31,17 @@ class AgentSandbox:
         sandbox_path = self.base_path / agent_id
         sandbox_path.mkdir(parents=True, exist_ok=True)
         self._sandboxes[agent_id] = sandbox_path
+        if limits is not None:
+            self.enforce_disk_limit(agent_id, limits)
         return sandbox_path
+
+    def enforce_disk_limit(self, agent_id: str, limits: ResourceLimits) -> None:
+        sandbox_path = self._sandboxes.get(agent_id)
+        if sandbox_path is None:
+            return
+        disk_bytes = limits.disk_mb * 1024 * 1024
+        if _directory_size(sandbox_path) > disk_bytes:
+            raise RuntimeError(f"Sandbox disk limit exceeded: {limits.disk_mb} MB")
 
     def destroy(self, agent_id: str) -> bool:
         sandbox = self._sandboxes.pop(agent_id, None)
