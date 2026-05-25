@@ -19,6 +19,8 @@ class RuntimeState(Enum):
 
 
 class AgentRuntime:
+    RESERVED_ENV_KEYS = frozenset({"AO_AGENT_ID"})
+
     def __init__(self):
         self._processes: Dict[str, subprocess.Popen] = {}
         self._states: Dict[str, RuntimeState] = {}
@@ -31,6 +33,11 @@ class AgentRuntime:
         self._states[agent_id] = RuntimeState.STARTING
         process_env = os.environ.copy()
         if env:
+            reserved_keys = self.RESERVED_ENV_KEYS.intersection(env)
+            if reserved_keys:
+                self._states[agent_id] = RuntimeState.STOPPED
+                keys = ", ".join(sorted(reserved_keys))
+                raise ValueError(f"Reserved child environment override: {keys}")
             process_env.update(env)
         process_env["AO_AGENT_ID"] = agent_id
 
