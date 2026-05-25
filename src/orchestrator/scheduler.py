@@ -38,10 +38,11 @@ class TaskScheduler:
         self._max_retries = 3
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
-        task_id = str(uuid4())
+        task_id = task.get("id") or str(uuid4())
         task["id"] = task_id
         task["enqueued_at"] = time.time()
-        task["retries"] = 0
+        task.setdefault("retries", 0)
+        task["priority"] = priority
 
         if queue not in self._queues:
             self._queues[queue] = PriorityQueue()
@@ -77,7 +78,11 @@ class TaskScheduler:
         if task:
             task["retries"] += 1
             if task["retries"] < self._max_retries:
-                self.enqueue(task, queue, priority=task.get("priority", 0))
+                retry_task = task.copy()
+                metadata = retry_task.get("metadata")
+                if isinstance(metadata, dict):
+                    retry_task["metadata"] = metadata.copy()
+                self.enqueue(retry_task, queue, priority=retry_task.get("priority", 0))
                 return True
         return False
 
