@@ -3,8 +3,22 @@
 import os
 import tempfile
 import resource
-from typing import Dict, Optional
+from dataclasses import dataclass
+from typing import Dict, List, Optional
 from pathlib import Path
+
+
+@dataclass
+class CleanupFailure:
+    agent_id: str
+    path: str
+
+
+class CleanupError(RuntimeError):
+    def __init__(self, failures: List[CleanupFailure]):
+        self.failures = failures
+        agents = ", ".join(f.agent_id for f in failures)
+        super().__init__(f"Failed to clean {len(failures)} sandbox(es): {agents}")
 
 
 class ResourceLimits:
@@ -26,11 +40,13 @@ class AgentSandbox:
         return sandbox_path
 
     def destroy(self, agent_id: str) -> bool:
-        sandbox = self._sandboxes.pop(agent_id, None)
+        sandbox = self._sandboxes.get(agent_id)
         if sandbox and sandbox.exists():
             import shutil
-            shutil.rmtree(sandbox, ignore_errors=True)
+            shutil.rmtree(sandbox)
+            self._sandboxes.pop(agent_id, None)
             return True
+        self._sandboxes.pop(agent_id, None)
         return False
 
     def get_path(self, agent_id: str) -> Optional[Path]:
@@ -45,8 +61,16 @@ class AgentSandbox:
             pass
 
     def cleanup_all(self) -> None:
+        failures: List[CleanupFailure] = []
         for agent_id in list(self._sandboxes.keys()):
-            self.destroy(agent_id)
+            sandbox = self._sandboxes.get(agent_id)
+            try:
+                self.destroy(agent_id)
+            except Exception:
+                failures.append(CleanupFailure(agent_id, str(sandbox)))
+
+        if failures:
+            raise CleanupError(failures)
 
 # 2019-01-10T19:56:24 update
 
