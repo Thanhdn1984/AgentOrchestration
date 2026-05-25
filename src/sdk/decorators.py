@@ -2,7 +2,24 @@
 
 import functools
 import asyncio
+import re
 from typing import Any, Callable, Dict, Optional
+
+_SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+
+
+def _validate_agent_version(version: str) -> str:
+    """Return a valid semantic version or raise ValueError."""
+    if not isinstance(version, str) or not _SEMVER_RE.fullmatch(version):
+        raise ValueError(
+            "agent version must be a semantic version string like "
+            "'1.2.3', optionally with prerelease/build metadata"
+        )
+    return version
 
 
 def task(name: Optional[str] = None, retries: int = 0, timeout: int = 300):
@@ -30,11 +47,19 @@ def task(name: Optional[str] = None, retries: int = 0, timeout: int = 300):
 
 
 def agent(name: str, version: str = "1.0.0", description: str = ""):
-    """Decorator for marking a class as an agent definition."""
+    """Decorator for marking a class as an agent definition.
+
+    Version values must be semantic versions (MAJOR.MINOR.PATCH), with
+    optional prerelease/build metadata. Validating at decoration time keeps
+    malformed metadata out of deployment tooling that sorts or compares
+    versions.
+    """
+    validated_version = _validate_agent_version(version)
+
     def decorator(cls: type) -> type:
         cls.__agent_config__ = {
             "name": name,
-            "version": version,
+            "version": validated_version,
             "description": description,
         }
         return cls
