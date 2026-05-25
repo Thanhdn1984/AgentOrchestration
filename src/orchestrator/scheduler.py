@@ -33,7 +33,9 @@ class PriorityQueue:
 class TaskScheduler:
     def __init__(self):
         self._queues: Dict[str, PriorityQueue] = {}
-        self._scheduled: Dict[str, float] = {}
+        self._scheduled: Dict[str, Dict] = {}
+        self._catch_up_retention_seconds = 3600
+        self._audit_log = []
         self._in_flight: Dict[str, Dict] = {}
         self._max_retries = 3
 
@@ -51,16 +53,37 @@ class TaskScheduler:
     def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["scheduled_at"] = time.time()
+        task["run_at"] = task["scheduled_at"] + delay
+        task["queue"] = queue
+        task["priority"] = priority
+        self._scheduled[task_id] = task
         return task_id
+
+    def _audit(self, event: str, task: Dict, reason: str) -> None:
+        self._audit_log.append({
+            "event": event,
+            "task_id": task.get("id"),
+            "reason": reason,
+            "timestamp": time.time(),
+        })
+
+    @property
+    def audit_log(self):
+        return list(self._audit_log)
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
         now = time.time()
-        expired = [tid for tid, t in self._scheduled.items() if t <= now]
+        expired = [tid for tid, task in self._scheduled.items() if task["run_at"] <= now]
         for tid in expired:
             task = self._scheduled.pop(tid)
+            age = now - task["run_at"]
+            if age > self._catch_up_retention_seconds:
+                task["deferred_reason"] = "catch_up_retention_exceeded"
+                self._audit("scheduled_task_deferred", task, "catch_up_retention_exceeded")
+                continue
             if task:
-                self.enqueue(task, queue)
+                self.enqueue(task, task.get("queue", queue), priority=task.get("priority", 0))
 
         if queue in self._queues and len(self._queues[queue]) > 0:
             task = self._queues[queue].pop()

@@ -24,6 +24,22 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert task["type"] == "high"
 
+
+    def test_dequeue_defers_stale_scheduled_task_beyond_retention(self, monkeypatch):
+        now = 1_000_000.0
+        monkeypatch.setattr("src.orchestrator.scheduler.time.time", lambda: now)
+        task_id = self.scheduler.schedule({"type": "stale"}, delay=1)
+        self.scheduler._catch_up_retention_seconds = 10
+
+        monkeypatch.setattr("src.orchestrator.scheduler.time.time", lambda: now + 60)
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue())
+
+        assert task is None
+        assert task_id not in self.scheduler._scheduled
+        assert self.scheduler.audit_log[-1]["event"] == "scheduled_task_deferred"
+        assert self.scheduler.audit_log[-1]["reason"] == "catch_up_retention_exceeded"
+
     def test_complete_task(self):
         self.scheduler.enqueue({"type": "test"})
         import asyncio
