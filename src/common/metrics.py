@@ -2,12 +2,15 @@
 
 import time
 from collections import defaultdict
-from typing import Dict, List
+from typing import Dict, List, Optional
 from threading import Lock
 
 
 class MetricsCollector:
-    def __init__(self):
+    def __init__(self, max_counter_value: Optional[int] = None):
+        if max_counter_value is not None and max_counter_value < 0:
+            raise ValueError("max_counter_value must be non-negative")
+        self.max_counter_value = max_counter_value
         self._lock = Lock()
         self._counters: Dict[str, int] = defaultdict(int)
         self._gauges: Dict[str, float] = {}
@@ -16,7 +19,12 @@ class MetricsCollector:
 
     def increment(self, metric: str, value: int = 1) -> None:
         with self._lock:
-            self._counters[metric] += value
+            new_value = self._counters[metric] + value
+            if self.max_counter_value is not None and new_value > self.max_counter_value:
+                raise OverflowError(
+                    f"counter {metric!r} would exceed exporter max {self.max_counter_value}"
+                )
+            self._counters[metric] = new_value
 
     def gauge(self, metric: str, value: float) -> None:
         with self._lock:
