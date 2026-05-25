@@ -11,6 +11,12 @@ class TestAgentRegistry:
         assert agent_id is not None
         assert self.registry.count() == 1
 
+    @pytest.mark.parametrize("name", ["", "   ", "\t\n", None])
+    def test_rejects_blank_agent_names(self, name):
+        with pytest.raises(ValueError, match="agent name"):
+            self.registry.register(name, "worker.processor")
+        assert self.registry.count() == 0
+
     def test_get_agent(self):
         agent_id = self.registry.register("test-agent", "worker.processor")
         agent = self.registry.get(agent_id)
