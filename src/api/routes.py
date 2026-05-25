@@ -1,13 +1,63 @@
 """API route definitions."""
 
-from fastapi import APIRouter, HTTPException, Depends
-from typing import List, Dict, Optional
+import uuid
+from typing import Dict, Optional
 
-from src.agent import AgentRegistry, AgentStatus
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from src.agent.registry import AgentRegistry, AgentStatus
 
 router = APIRouter()
 registry = AgentRegistry()
+runs: Dict[str, Dict] = {}
 
+def _actor_scope(
+    x_workspace_id: Optional[str] = Header(default=None),
+    x_active_role: Optional[str] = Header(default=None),
+) -> Dict[str, str]:
+    if not x_workspace_id or not x_active_role:
+        raise HTTPException(status_code=400, detail="workspace and role headers are required")
+    return {"workspace_id": x_workspace_id, "role": x_active_role}
+
+def _owned_run(run_id: str, scope: Dict[str, str]) -> Dict:
+    try:
+        uuid.UUID(run_id)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid run id")
+
+    run = runs.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.get("workspace_id") != scope["workspace_id"] or run.get("role") != scope["role"]:
+        raise HTTPException(status_code=403, detail="Run is outside caller scope")
+    return run
+
+
+@router.post("/runs")
+async def create_run(
+    target_agent: str,
+    scope: Dict[str, str] = Depends(_actor_scope),
+):
+    if not target_agent:
+        raise HTTPException(status_code=400, detail="target_agent is required")
+    run_id = str(uuid.uuid4())
+    runs[run_id] = {
+        "id": run_id,
+        "target_agent": target_agent,
+        "status": "queued",
+        "workspace_id": scope["workspace_id"],
+        "role": scope["role"],
+    }
+    return {"run_id": run_id, "status": "queued"}
+
+
+@router.get("/runs/{run_id}/status")
+async def get_run_status(
+    run_id: str,
+    scope: Dict[str, str] = Depends(_actor_scope),
+):
+    run = _owned_run(run_id, scope)
+    return {"run_id": run["id"], "status": run["status"]}
 
 @router.get("/agents")
 async def list_agents(status: Optional[str] = None, group: Optional[str] = None):
