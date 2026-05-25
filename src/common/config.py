@@ -18,9 +18,12 @@ class Config:
 
     def _load_env_overrides(self) -> None:
         prefix = "AO_"
+        escape = "__"
+        placeholder = "\0"
         for key, value in os.environ.items():
             if key.startswith(prefix):
-                config_key = key[len(prefix):].lower().replace("_", ".")
+                raw_key = key[len(prefix):].lower()
+                config_key = raw_key.replace(escape, placeholder).replace("_", ".").replace(placeholder, "_")
                 self._set_nested(config_key, value)
 
     def _set_nested(self, key: str, value: Any) -> None:

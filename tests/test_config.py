@@ -32,6 +32,18 @@ class TestConfig:
         assert data["key1"] == "value1"
         assert data["key2"] == "value2"
 
+    def test_env_override_uses_single_underscores_for_nested_keys(self, monkeypatch):
+        monkeypatch.setenv("AO_DATABASE_HOST", "localhost")
+        config = Config()
+        assert config.get("database.host") == "localhost"
+
+    def test_env_override_preserves_literal_underscores(self, monkeypatch):
+        monkeypatch.setenv("AO_FEATURE__FLAG_ENABLED", "true")
+        monkeypatch.setenv("AO_WORKER_HEARTBEAT__SECONDS", "30")
+        config = Config()
+        assert config.get("feature_flag.enabled") == "true"
+        assert config.get("worker.heartbeat_seconds") == "30"
+
 # 2019-02-01T18:58:35 update
 
 # 2019-07-31T13:45:15 update
