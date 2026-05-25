@@ -2,15 +2,18 @@
 
 import json
 import os
+import time
 from typing import Any, Dict, List, Optional
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 
 class OrchestratorClient:
-    def __init__(self, base_url: str = None, api_key: str = None):
+    def __init__(self, base_url: str = None, api_key: str = None, retries: int = 0, retry_backoff: float = 0.0):
         self.base_url = base_url or os.getenv("AO_API_URL", "https://api.agent-orchestrator.io")
         self.api_key = api_key or os.getenv("AO_API_KEY", "")
+        self.retries = max(0, retries)
+        self.retry_backoff = max(0.0, retry_backoff)
         self._session = None
 
     def _request(self, method: str, path: str, data: Dict = None) -> Dict:
@@ -22,11 +25,24 @@ class OrchestratorClient:
         body = json.dumps(data).encode() if data else None
         req = Request(url, data=body, headers=headers, method=method)
 
-        try:
-            with urlopen(req) as resp:
-                return json.loads(resp.read().decode())
-        except HTTPError as e:
-            return {"error": e.code, "message": e.reason}
+        attempts = self.retries + 1 if method.upper() == "GET" else 1
+
+        for attempt in range(attempts):
+            try:
+                with urlopen(req) as resp:
+                    return json.loads(resp.read().decode())
+            except HTTPError as e:
+                if (
+                    method.upper() == "GET"
+                    and e.code in {502, 503}
+                    and attempt < attempts - 1
+                ):
+                    if self.retry_backoff:
+                        time.sleep(self.retry_backoff)
+                    continue
+                return {"error": e.code, "message": e.reason}
+
+        return {"error": "retry_exhausted", "message": "GET retry attempts exhausted"}
 
     def register_agent(self, name: str, agent_type: str, config: Dict = None) -> Dict:
         return self._request("POST", "/agents", {
