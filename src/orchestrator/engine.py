@@ -5,10 +5,14 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
-from src.agent import AgentRegistry, AgentStatus
+from src.agent.registry import AgentRegistry, AgentStatus
 from src.orchestrator.scheduler import TaskScheduler
 
 logger = logging.getLogger(__name__)
+
+
+class ArchivedRunError(RuntimeError):
+    """Raised when an event targets a run that has already been archived."""
 
 
 class OrchestrationEngine:
@@ -18,6 +22,8 @@ class OrchestrationEngine:
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self.agent_timeout = agent_timeout
         self._running = False
+        self._archived_runs: set[str] = set()
+        self._run_events: Dict[str, List[Dict[str, Any]]] = {}
         self._hooks: Dict[str, List[Callable]] = {
             "pre_execute": [],
             "post_execute": [],
@@ -28,6 +34,22 @@ class OrchestrationEngine:
     def register_hook(self, event: str, callback: Callable) -> None:
         if event in self._hooks:
             self._hooks[event].append(callback)
+
+    def archive_run(self, run_id: str) -> None:
+        """Mark a run immutable so late worker events cannot revive it."""
+        self._archived_runs.add(run_id)
+
+    def is_run_archived(self, run_id: str) -> bool:
+        return run_id in self._archived_runs
+
+    def record_run_event(self, run_id: str, event: Dict[str, Any]) -> bool:
+        if self.is_run_archived(run_id):
+            raise ArchivedRunError(f"Run {run_id} is archived")
+        self._run_events.setdefault(run_id, []).append(event)
+        return True
+
+    def get_run_events(self, run_id: str) -> List[Dict[str, Any]]:
+        return list(self._run_events.get(run_id, []))
 
     async def start(self) -> None:
         self._running = True
