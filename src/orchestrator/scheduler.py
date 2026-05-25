@@ -3,7 +3,7 @@
 import asyncio
 import heapq
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
 
@@ -36,6 +36,47 @@ class TaskScheduler:
         self._scheduled: Dict[str, float] = {}
         self._in_flight: Dict[str, Dict] = {}
         self._max_retries = 3
+        self._reconciliation_jobs: Dict[str, float] = {}
+        self._audit_log: List[Dict[str, Any]] = []
+
+    @property
+    def audit_log(self) -> Tuple[Dict[str, Any], ...]:
+        return tuple(dict(entry) for entry in self._audit_log)
+
+    def schedule_reconciliation(
+        self,
+        job: Dict,
+        interval: float,
+        *,
+        cluster_id: str = "default",
+        now: Optional[float] = None,
+    ) -> bool:
+        if interval <= 0:
+            raise ValueError("interval must be positive")
+
+        now = time.time() if now is None else now
+        job_id = str(job.get("id") or job.get("name") or "reconciliation")
+        key = f"{cluster_id}:{job_id}"
+        next_allowed_at = self._reconciliation_jobs.get(key, 0.0)
+
+        if now < next_allowed_at:
+            self._audit_log.append({
+                "event": "reconciliation_deferred",
+                "cluster_id": cluster_id,
+                "job_id": job_id,
+                "next_allowed_at": next_allowed_at,
+                "reason": "stagger_window_active",
+            })
+            return False
+
+        self._reconciliation_jobs[key] = now + interval
+        self._audit_log.append({
+            "event": "reconciliation_scheduled",
+            "cluster_id": cluster_id,
+            "job_id": job_id,
+            "next_allowed_at": now + interval,
+        })
+        return True
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())

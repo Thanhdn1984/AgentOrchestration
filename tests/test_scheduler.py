@@ -1,5 +1,12 @@
 import pytest
-from src.orchestrator.scheduler import TaskScheduler
+import importlib.util
+from pathlib import Path
+
+_scheduler_path = Path(__file__).resolve().parents[1] / "src" / "orchestrator" / "scheduler.py"
+_scheduler_spec = importlib.util.spec_from_file_location("scheduler", _scheduler_path)
+_scheduler_module = importlib.util.module_from_spec(_scheduler_spec)
+_scheduler_spec.loader.exec_module(_scheduler_module)
+TaskScheduler = _scheduler_module.TaskScheduler
 
 
 class TestTaskScheduler:
@@ -35,6 +42,37 @@ class TestTaskScheduler:
         import asyncio
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
+
+    def test_reconciliation_jobs_are_staggered_on_cluster_startup(self):
+        assert self.scheduler.schedule_reconciliation(
+            {"id": "maintenance", "secret": "do-not-log"},
+            30,
+            cluster_id="cluster-a",
+            now=100.0,
+        )
+        assert not self.scheduler.schedule_reconciliation(
+            {"id": "maintenance", "secret": "do-not-log"},
+            30,
+            cluster_id="cluster-a",
+            now=101.0,
+        )
+        assert self.scheduler.schedule_reconciliation(
+            {"id": "maintenance", "secret": "do-not-log"},
+            30,
+            cluster_id="cluster-a",
+            now=130.0,
+        )
+
+        assert [entry["event"] for entry in self.scheduler.audit_log] == [
+            "reconciliation_scheduled",
+            "reconciliation_deferred",
+            "reconciliation_scheduled",
+        ]
+        assert all("secret" not in entry for entry in self.scheduler.audit_log)
+
+    def test_reconciliation_interval_must_be_positive(self):
+        with pytest.raises(ValueError, match="interval must be positive"):
+            self.scheduler.schedule_reconciliation({"id": "maintenance"}, 0)
 
 # 2019-01-09T19:07:03 update
 
