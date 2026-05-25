@@ -23,6 +23,8 @@ jobs:
         uses: astral-sh/setup-uv@v3
       - name: Install dependencies
         run: uv sync
+      - name: Audit Docker build context
+        run: uv run python scripts/audit_docker_context.py --budget 10MB
       - name: Run tests
         run: uv run pytest --cov=src tests/
       - name: Lint
