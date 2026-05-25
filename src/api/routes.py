@@ -4,9 +4,11 @@ from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Dict, Optional
 
 from src.agent import AgentRegistry, AgentStatus
+from src.api.approval import ApprovalService
 
 router = APIRouter()
 registry = AgentRegistry()
+approvals = ApprovalService()
 
 
 @router.get("/agents")
@@ -49,6 +51,11 @@ async def stop_agent(agent_id: str):
         raise HTTPException(status_code=404, detail="Agent not found")
     return {"status": "stopped"}
 
+
+
+@router.post("/runs/{run_id}/human-steps/{step_id}/approve")
+async def approve_human_step(run_id: str, step_id: str):
+    return approvals.approve_human_step(run_id, step_id)
 
 @router.get("/agents/count")
 async def agent_count():
