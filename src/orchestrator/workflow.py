@@ -4,6 +4,8 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 
+DEFAULT_STATUS_RESPONSE_BUDGET_BYTES = 64 * 1024
+
 
 class StepStatus(Enum):
     PENDING = "pending"
@@ -44,8 +46,11 @@ class Workflow:
 
 
 class WorkflowManager:
-    def __init__(self):
+    def __init__(self, status_response_budget_bytes: int = DEFAULT_STATUS_RESPONSE_BUDGET_BYTES):
+        if not isinstance(status_response_budget_bytes, int) or status_response_budget_bytes <= 0:
+            raise ValueError("status_response_budget_bytes must be a positive integer")
         self._workflows: Dict[str, Workflow] = {}
+        self.status_response_budget_bytes = status_response_budget_bytes
 
     def create_workflow(self, name: str, description: str = "") -> Workflow:
         workflow = Workflow(name, description)
@@ -57,6 +62,44 @@ class WorkflowManager:
 
     def list_workflows(self) -> List[Workflow]:
         return list(self._workflows.values())
+
+    def get_workflow_status(self, workflow_id: str, expand: bool = False) -> Optional[Dict[str, Any]]:
+        workflow = self._workflows.get(workflow_id)
+        if not workflow:
+            return None
+
+        remaining_budget = self.status_response_budget_bytes
+        truncated = False
+        steps = []
+        for step in workflow.steps:
+            step_status: Dict[str, Any] = {
+                "id": step.id,
+                "name": step.name,
+                "status": step.status.value,
+                "error": step.error,
+            }
+            if step.result is not None:
+                result_size = len(repr(step.result).encode("utf-8"))
+                step_status["result_size"] = result_size
+                if expand and result_size <= remaining_budget:
+                    step_status["result"] = step.result
+                    step_status["result_truncated"] = False
+                    remaining_budget -= result_size
+                elif expand:
+                    step_status["result_truncated"] = True
+                    truncated = True
+            steps.append(step_status)
+
+        return {
+            "id": workflow.id,
+            "name": workflow.name,
+            "description": workflow.description,
+            "status": workflow.status.value,
+            "step_count": len(workflow.steps),
+            "steps": steps,
+            "truncated": truncated,
+            "budget_bytes": self.status_response_budget_bytes,
+        }
 
     def delete_workflow(self, workflow_id: str) -> bool:
         return self._workflows.pop(workflow_id, None) is not None
