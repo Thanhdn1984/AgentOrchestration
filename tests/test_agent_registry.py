@@ -1,5 +1,5 @@
 import pytest
-from src.agent.registry import AgentRegistry, AgentStatus
+from src.agent.registry import AgentRegistry, AgentStatus, UnknownRegistryFieldError
 
 
 class TestAgentRegistry:
@@ -10,6 +10,20 @@ class TestAgentRegistry:
         agent_id = self.registry.register("test-agent", "worker.processor")
         assert agent_id is not None
         assert self.registry.count() == 1
+
+    def test_register_rejects_unknown_config_fields(self):
+        with pytest.raises(UnknownRegistryFieldError, match="drift"):
+            self.registry.register("test-agent", "worker.processor", {"drift": True})
+        assert self.registry.count() == 0
+
+    def test_register_preserves_allowed_config_fields(self):
+        agent_id = self.registry.register(
+            "test-agent",
+            "worker.processor",
+            {"settings": {"retries": 2}, "metadata": {"owner": "ops"}},
+        )
+        agent = self.registry.get(agent_id)
+        assert agent["config"] == {"settings": {"retries": 2}, "metadata": {"owner": "ops"}}
 
     def test_get_agent(self):
         agent_id = self.registry.register("test-agent", "worker.processor")

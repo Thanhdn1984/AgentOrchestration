@@ -16,13 +16,20 @@ class AgentStatus(Enum):
     TERMINATED = "terminated"
 
 
+class UnknownRegistryFieldError(ValueError):
+    pass
+
+
 class AgentRegistry:
+    _ALLOWED_CONFIG_FIELDS = {"settings", "env", "resources", "metadata"}
+
     def __init__(self, storage_backend: str = "memory"):
         self.storage_backend = storage_backend
         self._agents: Dict[str, Dict[str, Any]] = {}
         self._index: Dict[str, List[str]] = {}
 
     def register(self, name: str, agent_type: str, config: Optional[Dict] = None) -> str:
+        clean_config = self._validate_config(config or {})
         agent_id = str(uuid.uuid4())
         timestamp = time.time()
         self._agents[agent_id] = {
@@ -30,7 +37,7 @@ class AgentRegistry:
             "name": name,
             "type": agent_type,
             "status": AgentStatus.PENDING.value,
-            "config": config or {},
+            "config": clean_config,
             "created_at": timestamp,
             "updated_at": timestamp,
             "version": "1.0.0",
@@ -41,6 +48,14 @@ class AgentRegistry:
             self._index[group] = []
         self._index[group].append(agent_id)
         return agent_id
+
+    @classmethod
+    def _validate_config(cls, config: Dict[str, Any]) -> Dict[str, Any]:
+        unknown_fields = set(config) - cls._ALLOWED_CONFIG_FIELDS
+        if unknown_fields:
+            fields = ", ".join(sorted(unknown_fields))
+            raise UnknownRegistryFieldError(f"unknown registry config field(s): {fields}")
+        return dict(config)
 
     def get(self, agent_id: str) -> Optional[Dict[str, Any]]:
         return self._agents.get(agent_id)
