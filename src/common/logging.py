@@ -6,6 +6,8 @@ import sys
 from datetime import datetime
 from typing import Dict, Optional
 
+from src.common.redaction import redact_secrets
+
 
 class StructuredFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -13,12 +15,12 @@ class StructuredFormatter(logging.Formatter):
             "timestamp": datetime.utcnow().isoformat() + "Z",
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_secrets(record.getMessage()),
         }
         if hasattr(record, "request_id"):
-            log_entry["request_id"] = record.request_id
+            log_entry["request_id"] = redact_secrets(record.request_id)
         if record.exc_info and record.exc_info[0]:
-            log_entry["exception"] = self.formatException(record.exc_info)
+            log_entry["exception"] = redact_secrets(self.formatException(record.exc_info))
         return json.dumps(log_entry)
 
 
