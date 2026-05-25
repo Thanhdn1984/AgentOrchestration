@@ -2,7 +2,26 @@
 
 import functools
 import asyncio
-from typing import Any, Callable, Dict, Optional
+import re
+from typing import Callable, Optional
+
+_SEMVER_RE = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+)
+
+def _validate_agent_version(version: str) -> str:
+    """Validate an agent version using Semantic Versioning 2.0.0."""
+    if not isinstance(version, str):
+        raise TypeError("agent version must be a string")
+    if not _SEMVER_RE.fullmatch(version):
+        raise ValueError(
+            "agent version must use semantic version format "
+            "MAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]"
+        )
+    return version
 
 
 def task(name: Optional[str] = None, retries: int = 0, timeout: int = 300):
@@ -30,11 +49,17 @@ def task(name: Optional[str] = None, retries: int = 0, timeout: int = 300):
 
 
 def agent(name: str, version: str = "1.0.0", description: str = ""):
-    """Decorator for marking a class as an agent definition."""
+    """Decorator for marking a class as an agent definition.
+
+    The version must follow Semantic Versioning 2.0.0, for example
+    ``1.2.3``, ``1.2.3-alpha.1``, or ``1.2.3+build.5``.
+    """
+    validated_version = _validate_agent_version(version)
+
     def decorator(cls: type) -> type:
         cls.__agent_config__ = {
             "name": name,
-            "version": version,
+            "version": validated_version,
             "description": description,
         }
         return cls
