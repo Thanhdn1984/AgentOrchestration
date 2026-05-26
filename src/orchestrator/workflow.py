@@ -33,10 +33,12 @@ class Workflow:
         self.steps: List[WorkflowStep] = []
         self._step_map: Dict[str, WorkflowStep] = {}
         self.status = StepStatus.PENDING
+        self.revision = 0
 
     def add_step(self, step: WorkflowStep) -> "Workflow":
         self.steps.append(step)
         self._step_map[step.id] = step
+        self.revision += 1
         return self
 
     def get_step(self, step_id: str) -> Optional[WorkflowStep]:
@@ -44,8 +46,11 @@ class Workflow:
 
 
 class WorkflowManager:
-    def __init__(self):
+    def __init__(self, max_status_steps: int = 100, max_status_result_bytes: int = 1024):
         self._workflows: Dict[str, Workflow] = {}
+        self.max_status_steps = max_status_steps
+        self.max_status_result_bytes = max_status_result_bytes
+        self._status_audit: List[Dict[str, Any]] = []
 
     def create_workflow(self, name: str, description: str = "") -> Workflow:
         workflow = Workflow(name, description)
@@ -81,6 +86,71 @@ class WorkflowManager:
 
         workflow.status = StepStatus.COMPLETED
         return True
+
+    def workflow_status(
+        self, workflow_id: str, expand: bool = False, expected_revision: Optional[int] = None
+    ) -> Optional[Dict[str, Any]]:
+        workflow = self._workflows.get(workflow_id)
+        if not workflow:
+            return None
+
+        if expected_revision is not None and expected_revision != workflow.revision:
+            self._status_audit.append({
+                "workflow_id": workflow.id,
+                "decision": "defer_stale_status_snapshot",
+                "expected_revision": expected_revision,
+                "current_revision": workflow.revision,
+            })
+            return {
+                "workflow_id": workflow.id,
+                "status": workflow.status.value,
+                "revision": workflow.revision,
+                "deferred": True,
+                "reason": "stale_revision",
+            }
+
+        response: Dict[str, Any] = {
+            "workflow_id": workflow.id,
+            "name": workflow.name,
+            "status": workflow.status.value,
+            "revision": workflow.revision,
+            "step_count": len(workflow.steps),
+            "truncated": False,
+        }
+        if not expand:
+            return response
+
+        returned_steps = workflow.steps[: self.max_status_steps]
+        response["steps"] = [self._status_step(step) for step in returned_steps]
+        omitted_steps = max(0, len(workflow.steps) - len(returned_steps))
+        response["omitted_steps"] = omitted_steps
+        response["truncated"] = omitted_steps > 0
+
+        if response["truncated"]:
+            self._status_audit.append({
+                "workflow_id": workflow.id,
+                "decision": "bounded_status_response",
+                "step_count": len(workflow.steps),
+                "returned_steps": len(returned_steps),
+                "omitted_steps": omitted_steps,
+                "max_status_steps": self.max_status_steps,
+            })
+        return response
+
+    def _status_step(self, step: WorkflowStep) -> Dict[str, Any]:
+        result = step.result
+        if result is not None and len(repr(result)) > self.max_status_result_bytes:
+            result = "<truncated>"
+        return {
+            "id": step.id,
+            "name": step.name,
+            "status": step.status.value,
+            "result": result,
+            "error": step.error,
+        }
+
+    def status_audit_records(self) -> List[Dict[str, Any]]:
+        return list(self._status_audit)
 
 # 2019-03-27T19:58:07 update
 
