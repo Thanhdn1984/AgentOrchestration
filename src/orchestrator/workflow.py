@@ -2,6 +2,9 @@
 
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
+import logging
+
+logger = logging.getLogger(__name__)
 from uuid import uuid4
 
 
@@ -14,7 +17,7 @@ class StepStatus(Enum):
 
 
 class WorkflowStep:
-    def __init__(self, name: str, handler: Callable, retries: int = 0, timeout: int = 300):
+    def __init__(self, name: str, handler: Callable, retries: int = 0, timeout: int = 300, parameters: Optional[List[Dict[str, Any]]] = None):
         self.id = str(uuid4())
         self.name = name
         self.handler = handler
@@ -23,6 +26,7 @@ class WorkflowStep:
         self.status = StepStatus.PENDING
         self.result: Any = None
         self.error: Optional[str] = None
+        self.parameters = parameters or []
 
 
 class Workflow:
@@ -35,9 +39,28 @@ class Workflow:
         self.status = StepStatus.PENDING
 
     def add_step(self, step: WorkflowStep) -> "Workflow":
+        self._validate_parameter_aliases(step)
         self.steps.append(step)
         self._step_map[step.id] = step
         return self
+
+    @staticmethod
+    def _validate_parameter_aliases(step: WorkflowStep) -> None:
+        seen: Dict[str, str] = {}
+        for parameter in step.parameters:
+            name = parameter.get("name")
+            aliases = parameter.get("aliases", [])
+            for alias in aliases:
+                if not isinstance(alias, str) or not alias.strip():
+                    logger.warning("workflow parameter alias rejected", extra={"step_id": step.id, "reason": "invalid_alias"})
+                    raise ValueError("parameter aliases must be non-empty strings")
+                normalized = alias.strip().casefold()
+                owner = seen.get(normalized)
+                if owner is not None and owner != name:
+                    logger.warning("workflow parameter alias rejected", extra={"step_id": step.id, "reason": "duplicate_alias"})
+                    raise ValueError(f"duplicate parameter alias: {alias}")
+                seen[normalized] = name
+
 
     def get_step(self, step_id: str) -> Optional[WorkflowStep]:
         return self._step_map.get(step_id)

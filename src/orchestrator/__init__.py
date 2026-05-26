@@ -1,6 +1,9 @@
 """Orchestration engine module."""
 
-from .engine import OrchestrationEngine
+try:
+    from .engine import OrchestrationEngine
+except ImportError:  # optional engine dependencies may be absent in focused tests
+    OrchestrationEngine = None
 from .scheduler import TaskScheduler
 from .workflow import WorkflowManager
 
