@@ -36,6 +36,21 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
 
+    def test_scheduled_task_dispatched_once_after_clock_skew(self):
+        import asyncio
+        task = {"type": "scheduled"}
+        task_id = self.scheduler.schedule(task, delay=60, priority=5)
+        self.scheduler._scheduled[task_id]["run_at"] = 0
+
+        first = asyncio.run(self.scheduler.dequeue())
+        second = asyncio.run(self.scheduler.dequeue())
+
+        assert first is not None
+        assert first["id"] == task_id
+        assert second is None
+        assert task_id in self.scheduler._in_flight
+        assert task_id not in self.scheduler._scheduled
+
 # 2019-01-09T19:07:03 update
 
 # 2019-02-18T12:30:02 update
