@@ -1,5 +1,5 @@
 import pytest
-from src.agent.registry import AgentRegistry, AgentStatus
+from src.agent.registry import AgentRegistry, AgentStatus, DataLakeIngestionPolicy, DataLakePolicyError
 
 
 class TestAgentRegistry:
@@ -47,6 +47,46 @@ class TestAgentRegistry:
 
     def test_delete_nonexistent_agent(self):
         assert not self.registry.delete("nonexistent-id")
+
+
+class TestDataLakeIngestionPolicy:
+    def setup_method(self):
+        self.policy = DataLakeIngestionPolicy({
+            "operational": ["ops-lake"],
+            "analytics": ["analytics-lake"],
+        })
+
+    def test_data_lake_write_requires_purpose_metadata(self):
+        with pytest.raises(DataLakePolicyError, match="purpose"):
+            self.policy.record_write({
+                "data_class": "operational",
+                "owner": "runtime",
+                "destination": "ops-lake",
+            })
+
+    def test_data_lake_write_blocks_unapproved_destination(self):
+        with pytest.raises(DataLakePolicyError, match="not approved"):
+            self.policy.record_write({
+                "purpose": "debugging",
+                "data_class": "operational",
+                "owner": "runtime",
+                "destination": "analytics-lake",
+            })
+
+    def test_audit_report_lists_writes_by_purpose_and_owner(self):
+        self.policy.record_write({
+            "purpose": "incident-response",
+            "data_class": "operational",
+            "owner": "runtime",
+            "destination": "ops-lake",
+        })
+
+        assert self.policy.audit_report() == [{
+            "purpose": "incident-response",
+            "owner": "runtime",
+            "data_class": "operational",
+            "destination": "ops-lake",
+        }]
 
 # 2019-01-23T10:28:57 update
 

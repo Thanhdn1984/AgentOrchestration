@@ -7,6 +7,48 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 
+class DataLakePolicyError(ValueError):
+    """Raised when a data lake write manifest violates purpose policy."""
+
+
+class DataLakeIngestionPolicy:
+    """Validates data lake ingestion manifests against destination policy."""
+
+    REQUIRED_FIELDS = ("purpose", "data_class", "owner", "destination")
+
+    def __init__(self, classification_registry: Optional[Dict[str, List[str]]] = None):
+        self.classification_registry = classification_registry or {}
+        self._audit_log: List[Dict[str, str]] = []
+
+    def validate_manifest(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        missing = [field for field in self.REQUIRED_FIELDS if not manifest.get(field)]
+        if missing:
+            raise DataLakePolicyError(f"missing required data lake manifest fields: {', '.join(missing)}")
+
+        data_class = manifest["data_class"]
+        destination = manifest["destination"]
+        allowed = self.classification_registry.get(data_class, [])
+        if destination not in allowed:
+            raise DataLakePolicyError(
+                f"destination {destination!r} is not approved for data class {data_class!r}"
+            )
+        return manifest
+
+    def record_write(self, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        validated = self.validate_manifest(manifest)
+        self._audit_log.append(
+            {
+                "purpose": validated["purpose"],
+                "owner": validated["owner"],
+                "data_class": validated["data_class"],
+                "destination": validated["destination"],
+            }
+        )
+        return validated
+
+    def audit_report(self) -> List[Dict[str, str]]:
+        return list(self._audit_log)
+
 class AgentStatus(Enum):
     PENDING = "pending"
     RUNNING = "running"
