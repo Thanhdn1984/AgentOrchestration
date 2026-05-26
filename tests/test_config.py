@@ -32,6 +32,23 @@ class TestConfig:
         assert data["key1"] == "value1"
         assert data["key2"] == "value2"
 
+    @pytest.mark.parametrize("raw", ["true", "TRUE", "1", "yes", "on"])
+    def test_env_override_coerces_true_booleans(self, monkeypatch, raw):
+        monkeypatch.setenv("AO_FEATURE_ENABLED", raw)
+        config = Config()
+        assert config.get("feature.enabled") is True
+
+    @pytest.mark.parametrize("raw", ["false", "FALSE", "0", "no", "off"])
+    def test_env_override_coerces_false_booleans(self, monkeypatch, raw):
+        monkeypatch.setenv("AO_FEATURE_ENABLED", raw)
+        config = Config()
+        assert config.get("feature.enabled") is False
+
+    def test_env_override_preserves_non_boolean_strings(self, monkeypatch):
+        monkeypatch.setenv("AO_FEATURE_ENABLED", "sometimes")
+        config = Config()
+        assert config.get("feature.enabled") == "sometimes"
+
 # 2019-02-01T18:58:35 update
 
 # 2019-07-31T13:45:15 update
