@@ -1,0 +1,108 @@
+name: Container image scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, develop]
+
+jobs:
+  build-images:
+    name: Build ${{ matrix.image.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: scheduler
+            dockerfile: docker/scheduler.Dockerfile
+          - name: executor
+            dockerfile: docker/executor.Dockerfile
+          - name: sidecar
+            dockerfile: docker/sidecar.Dockerfile
+    outputs:
+      images: ${{ steps.matrix.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate image matrix entry
+        run: |
+          case "${{ matrix.image.name }}" in
+            scheduler|executor|sidecar) ;;
+            *) echo "Unsupported image name: ${{ matrix.image.name }}" >&2; exit 1 ;;
+          esac
+      - name: Build image
+        run: |
+          docker build \
+            --file "${{ matrix.image.dockerfile }}" \
+            --tag "agent-orchestrator-${{ matrix.image.name }}:${{ github.sha }}" \
+            .
+      - name: Record digest
+        id: digest
+        run: |
+          DIGEST=$(docker image inspect "agent-orchestrator-${{ matrix.image.name }}:${{ github.sha }}" --format '{{index .RepoDigests 0}}' || true)
+          if [ -z "$DIGEST" ] || [ "$DIGEST" = "<no value>" ]; then
+            DIGEST="agent-orchestrator-${{ matrix.image.name }}@$(docker image inspect "agent-orchestrator-${{ matrix.image.name }}:${{ github.sha }}" --format '{{.Id}}')"
+          fi
+          mkdir -p image-digests
+          printf '%s\n' "$DIGEST" > "image-digests/${{ matrix.image.name }}.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest-${{ matrix.image.name }}
+          path: image-digests/${{ matrix.image.name }}.txt
+
+  scan-images:
+    name: Scan ${{ matrix.image.name }}
+    needs: build-images
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: scheduler
+          - name: executor
+          - name: sidecar
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-digest-${{ matrix.image.name }}
+          path: image-digests
+      - name: Validate scan target
+        run: |
+          case "${{ matrix.image.name }}" in
+            scheduler|executor|sidecar) ;;
+            *) echo "Unsupported image name: ${{ matrix.image.name }}" >&2; exit 1 ;;
+          esac
+          test -s "image-digests/${{ matrix.image.name }}.txt"
+      - name: Scan image digest
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ format('agent-orchestrator-{0}:{1}', matrix.image.name, github.sha) }}
+          format: sarif
+          output: trivy-${{ matrix.image.name }}.sarif
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scan-result-${{ matrix.image.name }}
+          path: trivy-${{ matrix.image.name }}.sarif
+
+  verify-scan-coverage:
+    name: Verify image scan coverage
+    needs: scan-images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: scan-result-*
+          path: scan-results
+          merge-multiple: true
+      - name: Ensure every matrix image has a scan result
+        run: |
+          expected="scheduler executor sidecar"
+          for image in $expected; do
+            test -s "scan-results/trivy-${image}.sarif" || {
+              echo "Missing scan result for ${image}" >&2
+              exit 1
+            }
+          done
