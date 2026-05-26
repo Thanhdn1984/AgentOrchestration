@@ -48,6 +48,26 @@ class TestAgentRegistry:
     def test_delete_nonexistent_agent(self):
         assert not self.registry.delete("nonexistent-id")
 
+    def test_index_retention_policy_removes_expired_group_members(self, monkeypatch):
+        current_time = 1000.0
+        monkeypatch.setattr("src.agent.registry.time.time", lambda: current_time)
+        old_agent = self.registry.register("old", "worker.processor")
+        current_time = 1010.0
+        fresh_agent = self.registry.register("fresh", "worker.processor")
+
+        removed = self.registry.apply_index_retention_policies(now=1010.0)
+        assert removed == 0
+
+        self.registry.set_index_retention_policy("worker", 5.0)
+
+        assert self.registry.get(old_agent) is None
+        assert self.registry.get(fresh_agent) is not None
+        assert [agent["id"] for agent in self.registry.list(group="worker")] == [fresh_agent]
+
+    def test_index_retention_policy_rejects_negative_ttl(self):
+        with pytest.raises(ValueError):
+            self.registry.set_index_retention_policy("worker", -1.0)
+
 # 2019-01-23T10:28:57 update
 
 # 2019-01-28T18:15:57 update

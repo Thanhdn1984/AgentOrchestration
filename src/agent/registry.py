@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 
 class AgentStatus(Enum):
@@ -21,6 +21,7 @@ class AgentRegistry:
         self.storage_backend = storage_backend
         self._agents: Dict[str, Dict[str, Any]] = {}
         self._index: Dict[str, List[str]] = {}
+        self._index_retention_policy: Dict[str, Optional[float]] = {}
 
     def register(self, name: str, agent_type: str, config: Optional[Dict] = None) -> str:
         agent_id = str(uuid.uuid4())
@@ -40,12 +41,40 @@ class AgentRegistry:
         if group not in self._index:
             self._index[group] = []
         self._index[group].append(agent_id)
+        if group not in self._index_retention_policy:
+            self._index_retention_policy[group] = None
         return agent_id
 
     def get(self, agent_id: str) -> Optional[Dict[str, Any]]:
         return self._agents.get(agent_id)
 
+    def set_index_retention_policy(self, group: str, ttl_seconds: Optional[float]) -> None:
+        if ttl_seconds is not None and ttl_seconds < 0:
+            raise ValueError("ttl_seconds must be non-negative")
+        self._index_retention_policy[group] = ttl_seconds
+        self.apply_index_retention_policies()
+
+    def apply_index_retention_policies(self, now: Optional[float] = None) -> int:
+        now = time.time() if now is None else now
+        removed: Set[str] = set()
+        for group, ttl_seconds in list(self._index_retention_policy.items()):
+            if ttl_seconds is None:
+                continue
+            cutoff = now - ttl_seconds
+            retained = []
+            for agent_id in self._index.get(group, []):
+                agent = self._agents.get(agent_id)
+                if agent is None or agent.get("updated_at", 0) < cutoff:
+                    removed.add(agent_id)
+                    continue
+                retained.append(agent_id)
+            self._index[group] = retained
+        for agent_id in removed:
+            self._agents.pop(agent_id, None)
+        return len(removed)
+
     def list(self, status: Optional[AgentStatus] = None, group: Optional[str] = None) -> List[Dict[str, Any]]:
+        self.apply_index_retention_policies()
         agents = self._agents.values()
         if status:
             agents = [a for a in agents if a["status"] == status.value]
