@@ -206,3 +206,33 @@ Enterprise License — see [LICENSE](LICENSE) for details.
 # 2026-03-18T16:14:42 update
 
 # 2026-03-21T09:59:35 update
+
+## Local Docker Compose profiles
+
+The default local stack does not mount the host Docker socket. Worker services run
+without direct access to `/var/run/docker.sock`; container-build tasks must use an
+explicit, isolated builder path instead.
+
+Start the API only:
+
+```bash
+docker compose -f infra/docker-compose.yml up -d api
+```
+
+Start local workers without host runtime control:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile worker up -d worker
+```
+
+Container build tasks require an explicit builder profile or a remote builder URL.
+The builder profile is intentionally opt-in because mounting the Docker socket gives
+that container control over the host container runtime:
+
+```bash
+docker compose -f infra/docker-compose.yml --profile builder run --rm builder
+```
+
+Prefer setting `AO_CONTAINER_BUILDER_URL` to a remote/narrow builder service for
+regular development. Enable the builder profile only when the host-runtime trust
+boundary is acceptable.
