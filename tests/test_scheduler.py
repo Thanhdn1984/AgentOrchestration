@@ -153,3 +153,54 @@ class TestTaskScheduler:
 # 2026-01-12T16:53:28 update
 
 # 2026-04-16T16:58:23 update
+
+
+    def test_failed_audit_task_preserves_request_id_on_retry(self):
+        self.scheduler.enqueue({"type": "audit", "request_id": "req-456"}, queue="audit")
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue("audit"))
+        assert self.scheduler.fail(task["id"], queue="audit")
+
+        retried = asyncio.run(self.scheduler.dequeue("audit"))
+        assert retried is not None
+        assert retried["request_id"] == "req-456"
+        assert retried["retries"] == 1
+
+    def test_batch_publish_preserves_distinct_request_ids(self):
+        request_ids = ["req-a", "req-b", "req-c"]
+        for request_id in request_ids:
+            self.scheduler.enqueue({"type": "audit", "request_id": request_id}, queue="audit")
+
+        import asyncio
+        published = [asyncio.run(self.scheduler.dequeue("audit"))["request_id"] for _ in request_ids]
+        assert published == request_ids
+
+    def test_dead_lettered_audit_task_keeps_request_id(self):
+        self.scheduler.enqueue({"type": "audit", "request_id": "req-dead"}, queue="audit")
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue("audit"))
+
+        for attempt in range(self.scheduler._max_retries):
+            task["retries"] = attempt
+            should_retry = self.scheduler.fail(task["id"], queue="audit")
+            if should_retry:
+                task = asyncio.run(self.scheduler.dequeue("audit"))
+
+        assert should_retry is False
+        assert task["request_id"] == "req-dead"
+
+    def test_scheduled_task_preserves_payload_metadata(self):
+        task_id = self.scheduler.schedule({"type": "audit", "request_id": "req-123"}, delay=-1)
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue())
+        assert task is not None
+        assert task["id"] == task_id
+        assert task["request_id"] == "req-123"
+        assert task["type"] == "audit"
+
+    def test_scheduled_task_preserves_target_queue_and_priority(self):
+        self.scheduler.schedule({"type": "low"}, delay=-1, queue="audit", priority=1)
+        self.scheduler.schedule({"type": "high"}, delay=-1, queue="audit", priority=10)
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue("audit"))
+        assert task["type"] == "high"

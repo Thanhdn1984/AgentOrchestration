@@ -1,8 +1,14 @@
 """Orchestration engine module."""
 
-from .engine import OrchestrationEngine
 from .scheduler import TaskScheduler
 from .workflow import WorkflowManager
+
+
+def __getattr__(name):
+    if name == "OrchestrationEngine":
+        from .engine import OrchestrationEngine
+        return OrchestrationEngine
+    raise AttributeError(name)
 
 __all__ = ["OrchestrationEngine", "TaskScheduler", "WorkflowManager"]
 
