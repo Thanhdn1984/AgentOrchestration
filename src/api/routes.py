@@ -3,11 +3,54 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List, Dict, Optional
 
-from src.agent import AgentRegistry, AgentStatus
+from src.agent import AgentRegistry
+from src.agent.registry import AgentStatus
+
+from pydantic import BaseModel, Field
+
+from src.api.webhooks import webhooks
+
+
+class WebhookSubscriptionRequest(BaseModel):
+    workspace_id: str
+    endpoint: str
+    events: List[str] = Field(default_factory=list)
+
+
+class WebhookDeliveryRequest(BaseModel):
+    workspace_id: str
+    event_type: str
+    payload: Dict
+    delivery_id: str
+
 
 router = APIRouter()
 registry = AgentRegistry()
 
+
+
+@router.post("/webhooks/subscriptions")
+async def create_webhook_subscription(request: WebhookSubscriptionRequest):
+    subscription = webhooks.create_subscription(
+        request.workspace_id, request.endpoint, request.events
+    )
+    return {
+        "id": subscription.id,
+        "workspace_id": subscription.workspace_id,
+        "endpoint": subscription.endpoint,
+        "events": sorted(subscription.events),
+        "enabled": subscription.enabled,
+    }
+
+@router.post("/webhooks/subscriptions/{subscription_id}/deliver")
+async def deliver_webhook(subscription_id: str, request: WebhookDeliveryRequest):
+    return webhooks.deliver(
+        subscription_id,
+        workspace_id=request.workspace_id,
+        event_type=request.event_type,
+        payload=request.payload,
+        delivery_id=request.delivery_id,
+    )
 
 @router.get("/agents")
 async def list_agents(status: Optional[str] = None, group: Optional[str] = None):
