@@ -38,10 +38,12 @@ class TaskScheduler:
         self._max_retries = 3
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
-        task_id = str(uuid4())
+        task_id = task.get("id") or str(uuid4())
         task["id"] = task_id
-        task["enqueued_at"] = time.time()
-        task["retries"] = 0
+        task.setdefault("enqueued_at", time.time())
+        task.setdefault("retries", 0)
+        task["priority"] = priority
+        task["queue"] = queue
 
         if queue not in self._queues:
             self._queues[queue] = PriorityQueue()
@@ -49,18 +51,24 @@ class TaskScheduler:
         return task_id
 
     def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
-        task_id = str(uuid4())
+        task_id = task.get("id") or str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["queue"] = queue
+        task["priority"] = priority
+        self._scheduled[task_id] = {"run_at": time.time() + delay, "task": task}
         return task_id
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
         now = time.time()
-        expired = [tid for tid, t in self._scheduled.items() if t <= now]
+        expired = [tid for tid, scheduled in self._scheduled.items() if scheduled["run_at"] <= now]
         for tid in expired:
-            task = self._scheduled.pop(tid)
-            if task:
-                self.enqueue(task, queue)
+            scheduled = self._scheduled.pop(tid)
+            task = scheduled["task"]
+            self.enqueue(
+                task,
+                task.get("queue", queue),
+                priority=task.get("priority", 0),
+            )
 
         if queue in self._queues and len(self._queues[queue]) > 0:
             task = self._queues[queue].pop()
@@ -77,7 +85,8 @@ class TaskScheduler:
         if task:
             task["retries"] += 1
             if task["retries"] < self._max_retries:
-                self.enqueue(task, queue, priority=task.get("priority", 0))
+                retry_queue = task.get("queue", queue)
+                self.enqueue(task, retry_queue, priority=task.get("priority", 0))
                 return True
         return False
 
