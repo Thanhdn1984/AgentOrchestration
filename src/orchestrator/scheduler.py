@@ -34,8 +34,69 @@ class TaskScheduler:
     def __init__(self):
         self._queues: Dict[str, PriorityQueue] = {}
         self._scheduled: Dict[str, float] = {}
+        self._scheduled_tasks: Dict[str, Dict] = {}
         self._in_flight: Dict[str, Dict] = {}
         self._max_retries = 3
+        self._maintenance_jobs: Dict[str, Dict] = {}
+        self._audit_log = []
+
+    @property
+    def audit_log(self):
+        return list(self._audit_log)
+
+    def schedule_reconciliation_job(
+        self,
+        job: Dict,
+        interval: float,
+        jitter: float,
+        cluster_node: str,
+        now: Optional[float] = None,
+    ) -> str:
+        if interval <= 0:
+            raise ValueError("interval must be positive")
+        if jitter < 0:
+            raise ValueError("jitter must be non-negative")
+        now = time.time() if now is None else now
+        job_key = job.get("name") or job.get("type") or "reconciliation"
+        node_key = cluster_node or "default"
+        maintenance_id = f"{node_key}:{job_key}"
+        existing = self._maintenance_jobs.get(maintenance_id)
+        offset = self._stable_stagger_offset(maintenance_id, jitter)
+        next_run = now + interval + offset
+
+        if existing and existing["next_run_at"] > now:
+            self._audit_log.append({
+                "decision": "defer_duplicate_reconciliation",
+                "job": job_key,
+                "node": node_key,
+                "next_run_at": existing["next_run_at"],
+            })
+            return existing["task_id"]
+
+        task = dict(job)
+        task["maintenance_id"] = maintenance_id
+        task["cluster_node"] = node_key
+        task_id = self.schedule(task, next_run - now, now=now)
+        self._maintenance_jobs[maintenance_id] = {
+            "task_id": task_id,
+            "next_run_at": next_run,
+            "job": job_key,
+            "node": node_key,
+        }
+        self._audit_log.append({
+            "decision": "scheduled_reconciliation",
+            "job": job_key,
+            "node": node_key,
+            "stagger_seconds": round(offset, 6),
+            "next_run_at": next_run,
+        })
+        return task_id
+
+    def _stable_stagger_offset(self, key: str, jitter: float) -> float:
+        if jitter == 0:
+            return 0.0
+        bucket = sum((index + 1) * ord(char) for index, char in enumerate(key)) % 1000
+        return (bucket / 1000.0) * jitter
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
         task_id = str(uuid4())
@@ -48,19 +109,26 @@ class TaskScheduler:
         self._queues[queue].push(task, priority)
         return task_id
 
-    def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0) -> str:
+    def schedule(self, task: Dict, delay: float, queue: str = "default", priority: int = 0, now: Optional[float] = None) -> str:
         task_id = str(uuid4())
         task["id"] = task_id
-        self._scheduled[task_id] = time.time() + delay
+        task["queue"] = queue
+        task["priority"] = priority
+        base_time = time.time() if now is None else now
+        self._scheduled[task_id] = base_time + delay
+        self._scheduled_tasks[task_id] = task
         return task_id
 
     async def dequeue(self, queue: str = "default", timeout: float = 1.0) -> Optional[Dict]:
         now = time.time()
         expired = [tid for tid, t in self._scheduled.items() if t <= now]
         for tid in expired:
-            task = self._scheduled.pop(tid)
+            self._scheduled.pop(tid, None)
+            task = self._scheduled_tasks.pop(tid, None)
             if task:
-                self.enqueue(task, queue)
+                queued_task = dict(task)
+                queued_task.pop("id", None)
+                self.enqueue(queued_task, task.get("queue", queue), task.get("priority", 0))
 
         if queue in self._queues and len(self._queues[queue]) > 0:
             task = self._queues[queue].pop()

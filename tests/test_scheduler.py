@@ -36,6 +36,42 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert self.scheduler.fail(task["id"])
 
+    def test_reconciliation_jobs_are_staggered_and_deduplicated(self):
+        first = self.scheduler.schedule_reconciliation_job(
+            {"type": "reconcile", "name": "capacity"},
+            interval=60,
+            jitter=30,
+            cluster_node="node-a",
+            now=1000,
+        )
+        duplicate = self.scheduler.schedule_reconciliation_job(
+            {"type": "reconcile", "name": "capacity"},
+            interval=60,
+            jitter=30,
+            cluster_node="node-a",
+            now=1001,
+        )
+        other_node = self.scheduler.schedule_reconciliation_job(
+            {"type": "reconcile", "name": "capacity"},
+            interval=60,
+            jitter=30,
+            cluster_node="node-b",
+            now=1000,
+        )
+
+        assert duplicate == first
+        assert other_node != first
+        assert len(self.scheduler._scheduled) == 2
+        scheduled_times = sorted(self.scheduler._scheduled.values())
+        assert scheduled_times[0] >= 1060
+        assert scheduled_times[1] <= 1090
+        assert scheduled_times[0] != scheduled_times[1]
+        assert self.scheduler.audit_log[-1]["decision"] == "scheduled_reconciliation"
+        assert any(
+            entry["decision"] == "defer_duplicate_reconciliation"
+            for entry in self.scheduler.audit_log
+        )
+
 # 2019-01-09T19:07:03 update
 
 # 2019-02-18T12:30:02 update
