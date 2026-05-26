@@ -1,7 +1,7 @@
 """FastAPI application server."""
 
 import os
-from typing import Dict
+from typing import Dict, Iterable, List
 
 from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,6 +9,32 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from .routes import router
 from .middleware import AuthMiddleware, RateLimitMiddleware, LoggingMiddleware
+
+
+
+
+def _normalize_trusted_host(host: str) -> str:
+    """Canonicalize host patterns before allowlist comparison."""
+    if not isinstance(host, str):
+        raise ValueError("Trusted host entries must be strings")
+    host = host.strip()
+    if host == "*":
+        return host
+    if not host or "%" in host:
+        raise ValueError("Trusted host entries must be non-empty canonical hostnames")
+    wildcard = host.startswith("*.")
+    bare_host = (host[2:] if wildcard else host).rstrip(".").lower()
+    if not bare_host:
+        raise ValueError("Trusted host entries must include a hostname")
+    try:
+        normalized = ".".join(label.encode("ascii").decode("idna") for label in bare_host.split("."))
+    except UnicodeError as exc:
+        raise ValueError(f"Invalid trusted host entry: {host}") from exc
+    return f"*.{normalized}" if wildcard else normalized
+
+
+def _normalize_trusted_hosts(hosts: Iterable[str]) -> List[str]:
+    return [_normalize_trusted_host(host) for host in hosts]
 
 
 def create_app(config: Dict = None) -> FastAPI:
@@ -28,7 +54,10 @@ def create_app(config: Dict = None) -> FastAPI:
         allow_headers=["*"],
     )
 
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=os.getenv("TRUSTED_HOSTS", "*").split(","))
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=_normalize_trusted_hosts(os.getenv("TRUSTED_HOSTS", "*").split(",")),
+    )
 
     app.add_middleware(AuthMiddleware)
     app.add_middleware(RateLimitMiddleware)
