@@ -1,36 +1,69 @@
 """Metrics collection and reporting."""
 
+import re
 import time
 from collections import defaultdict
 from typing import Dict, List
 from threading import Lock
 
 
+DEFAULT_METRIC_NAME_PATTERN = re.compile(r"^[A-Za-z_:][A-Za-z0-9_:.-]*$")
+_UNSAFE_METRIC_CHARS = re.compile(r"[^A-Za-z0-9_:.-]+")
+
+def sanitize_metric_name(metric: str) -> str:
+    """Return a safe exporter-facing metric name.
+
+    Raw metric identifiers may accidentally include internal environment names,
+    paths, emails, or other labels. Exported snapshots keep Prometheus-style
+    characters only and collapse everything else to underscores.
+    """
+    if not isinstance(metric, str):
+        raise TypeError("metric name must be a string")
+    sanitized = _UNSAFE_METRIC_CHARS.sub("_", metric.strip()).strip("_")
+    if not sanitized:
+        return "metric"
+    if not re.match(r"[A-Za-z_:]", sanitized[0]):
+        sanitized = f"metric_{sanitized}"
+    return sanitized
+
 class MetricsCollector:
-    def __init__(self):
+    def __init__(self, *, sanitize_names: bool = True):
         self._lock = Lock()
         self._counters: Dict[str, int] = defaultdict(int)
         self._gauges: Dict[str, float] = {}
         self._histograms: Dict[str, List[float]] = defaultdict(list)
         self._timers: Dict[str, float] = {}
+        self._sanitize_names = sanitize_names
+
+    def _export_name(self, metric: str) -> str:
+        if not isinstance(metric, str):
+            raise TypeError("metric name must be a string")
+        if self._sanitize_names and not DEFAULT_METRIC_NAME_PATTERN.match(metric):
+            return sanitize_metric_name(metric)
+        return metric
 
     def increment(self, metric: str, value: int = 1) -> None:
+        metric = self._export_name(metric)
         with self._lock:
             self._counters[metric] += value
 
     def gauge(self, metric: str, value: float) -> None:
+        metric = self._export_name(metric)
         with self._lock:
             self._gauges[metric] = value
 
     def observe(self, metric: str, value: float) -> None:
+        metric = self._export_name(metric)
         with self._lock:
             self._histograms[metric].append(value)
 
     def start_timer(self, metric: str) -> None:
+        metric = self._export_name(metric)
         with self._lock:
             self._timers[metric] = time.time()
 
     def stop_timer(self, metric: str) -> float:
+        metric = self._export_name(metric)
         with self._lock:
             if metric in self._timers:
                 duration = time.time() - self._timers.pop(metric)

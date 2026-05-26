@@ -24,6 +24,19 @@ class TestMetricsCollector:
         assert snapshot["histograms"]["response.time"]["count"] == 2
         assert snapshot["histograms"]["response.time"]["avg"] == 1.0
 
+    def test_metric_names_are_sanitized_before_export(self):
+        self.metrics.increment("prod/eu-west-1/customer@example.com requests")
+        self.metrics.gauge("  123 bad metric  ", 1.0)
+        snapshot = self.metrics.snapshot()
+
+        assert "prod/eu-west-1/customer@example.com requests" not in snapshot["counters"]
+        assert snapshot["counters"]["prod_eu-west-1_customer_example.com_requests"] == 1
+        assert snapshot["gauges"]["metric_123_bad_metric"] == 1.0
+
+    def test_non_string_metric_names_are_rejected(self):
+        with pytest.raises(TypeError):
+            self.metrics.increment(None)
+
     def test_timer(self):
         self.metrics.start_timer("operation")
         import time
