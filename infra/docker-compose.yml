@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      context: ..
+    command: uvicorn src.api.server:create_app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    profiles: ["default"]
+
+  worker:
+    build:
+      context: ..
+    command: python -m src.agent.executor
+    environment:
+      AO_CONTAINER_BUILDER_URL: http://builder:2375
+    profiles: ["worker"]
+
+  builder:
+    image: docker:27-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - ao-builder-graph:/var/lib/docker
+    profiles: ["builder"]
+
+volumes:
+  ao-builder-graph:
