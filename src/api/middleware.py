@@ -9,6 +9,24 @@ from starlette.responses import Response
 
 logger = logging.getLogger(__name__)
 
+TRACE_BLOCK_STATUS = 405
+TRACE_BLOCK_HEADERS = {"Allow": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"}
+
+class MethodGuardMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        request.state.method_guard_checked = True
+        try:
+            if request.method.upper() == "TRACE":
+                logger.warning("Blocked TRACE request for %s", request.url.path)
+                return Response(
+                    status_code=TRACE_BLOCK_STATUS,
+                    content="Method Not Allowed",
+                    headers=TRACE_BLOCK_HEADERS,
+                )
+            return await call_next(request)
+        finally:
+            request.state._state.pop("method_guard_checked", None)
+
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
