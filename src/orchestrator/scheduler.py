@@ -16,6 +16,20 @@ class PriorityQueue:
         heapq.heappush(self._queue, (-priority, self._counter, item))
         self._counter += 1
 
+    def remove_handler(self, handler_id: str) -> int:
+        kept = []
+        removed = 0
+        for entry in self._queue:
+            task = entry[2]
+            if task.get("handler_id") == handler_id or task.get("handler") == handler_id:
+                removed += 1
+            else:
+                kept.append(entry)
+        if removed:
+            self._queue = kept
+            heapq.heapify(self._queue)
+        return removed
+
     def pop(self) -> Optional[Any]:
         if self._queue:
             return heapq.heappop(self._queue)[2]
@@ -36,8 +50,39 @@ class TaskScheduler:
         self._scheduled: Dict[str, float] = {}
         self._in_flight: Dict[str, Dict] = {}
         self._max_retries = 3
+        self._retired_handlers = set()
+        self._audit_records = []
+
+    def retire_handler(self, handler_id: str) -> Dict[str, Any]:
+        self._retired_handlers.add(handler_id)
+        removed = 0
+        for queue in self._queues.values():
+            removed += queue.remove_handler(handler_id)
+
+        for task_id, task in list(self._in_flight.items()):
+            if task.get("handler_id") == handler_id or task.get("handler") == handler_id:
+                self._in_flight.pop(task_id)
+                removed += 1
+
+        self._audit_records.append({
+            "event": "handler_retired",
+            "handler_id": handler_id,
+            "removed_tasks": removed,
+        })
+        return self._audit_records[-1].copy()
+
+    def audit_records(self):
+        return list(self._audit_records)
 
     def enqueue(self, task: Dict, queue: str = "default", priority: int = 0) -> str:
+        handler_id = task.get("handler_id") or task.get("handler")
+        if handler_id in self._retired_handlers:
+            self._audit_records.append({
+                "event": "retired_handler_rejected",
+                "handler_id": handler_id,
+                "queue": queue,
+            })
+            raise ValueError("cannot enqueue task for retired handler")
         task_id = str(uuid4())
         task["id"] = task_id
         task["enqueued_at"] = time.time()

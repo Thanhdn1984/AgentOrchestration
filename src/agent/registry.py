@@ -4,7 +4,7 @@ import json
 import time
 import uuid
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 
 class AgentStatus(Enum):
@@ -21,6 +21,20 @@ class AgentRegistry:
         self.storage_backend = storage_backend
         self._agents: Dict[str, Dict[str, Any]] = {}
         self._index: Dict[str, List[str]] = {}
+        self._change_listeners: List[Callable[[str, Dict[str, Any]], None]] = []
+
+    def add_change_listener(self, listener: Callable[[str, Dict[str, Any]], None]) -> None:
+        self._change_listeners.append(listener)
+
+    def _notify_change(self, event: str, agent: Dict[str, Any]) -> None:
+        safe_agent = {
+            "id": agent["id"],
+            "type": agent["type"],
+            "status": agent["status"],
+            "updated_at": agent["updated_at"],
+        }
+        for listener in list(self._change_listeners):
+            listener(event, safe_agent.copy())
 
     def register(self, name: str, agent_type: str, config: Optional[Dict] = None) -> str:
         agent_id = str(uuid.uuid4())
@@ -68,6 +82,7 @@ class AgentRegistry:
         group = agent["type"].split(".")[0]
         if group in self._index and agent_id in self._index[group]:
             self._index[group].remove(agent_id)
+        self._notify_change("agent_deleted", agent)
         return True
 
     def count(self) -> int:

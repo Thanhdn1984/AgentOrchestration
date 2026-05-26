@@ -155,3 +155,18 @@ class TestAgentRegistry:
 # 2025-10-14T11:48:40 update
 
 # 2026-01-29T13:09:29 update
+
+def test_delete_notifies_scheduler_to_retire_handler():
+    from src.orchestrator.scheduler import TaskScheduler
+
+    registry = AgentRegistry()
+    scheduler = TaskScheduler()
+    handler_id = registry.register("retiring-handler", "worker.processor")
+    registry.add_change_listener(lambda event, agent: scheduler.retire_handler(agent["id"]) if event == "agent_deleted" else None)
+
+    scheduler.enqueue({"type": "work", "handler_id": handler_id})
+    assert registry.delete(handler_id)
+
+    with pytest.raises(ValueError):
+        scheduler.enqueue({"type": "work", "handler_id": handler_id})
+    assert scheduler.audit_records()[-1]["event"] == "retired_handler_rejected"
