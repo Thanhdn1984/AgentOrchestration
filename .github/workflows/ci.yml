@@ -23,6 +23,12 @@ jobs:
         uses: astral-sh/setup-uv@v3
       - name: Install dependencies
         run: uv sync
+      - name: Generate SBOM
+        run: |
+          set -euo pipefail
+          uv export --format requirements-txt --no-hashes --output-file requirements.sbom.txt
+          uvx --from cyclonedx-bom cyclonedx-py requirements requirements.sbom.txt --output-format json --output-file sbom.json
+          test -s sbom.json
       - name: Run tests
         run: uv run pytest --cov=src tests/
       - name: Lint
