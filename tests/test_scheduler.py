@@ -24,6 +24,21 @@ class TestTaskScheduler:
         task = asyncio.run(self.scheduler.dequeue())
         assert task["type"] == "high"
 
+
+    def test_scheduled_tasks_use_monotonic_clock(self, monkeypatch):
+        ticks = iter([100.0, 105.0, 90.0, 106.0, 106.0])
+        monkeypatch.setattr("src.orchestrator.scheduler.time.monotonic", lambda: next(ticks))
+
+        task_id = self.scheduler.schedule({"type": "heartbeat"}, delay=5.0)
+        import asyncio
+        task = asyncio.run(self.scheduler.dequeue())
+
+        assert task is not None
+        assert task["id"] == task_id
+        assert task["type"] == "heartbeat"
+        assert self.scheduler.audit_records[-1]["decision"] == "enqueue"
+        assert self.scheduler.audit_records[-1]["reason"] == "monotonic schedule elapsed"
+
     def test_complete_task(self):
         self.scheduler.enqueue({"type": "test"})
         import asyncio
