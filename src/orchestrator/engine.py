@@ -5,7 +5,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional
 
-from src.agent import AgentRegistry, AgentStatus
+from src.agent.registry import AgentRegistry, AgentStatus
 from src.orchestrator.scheduler import TaskScheduler
 
 logger = logging.getLogger(__name__)
@@ -18,6 +18,9 @@ class OrchestrationEngine:
         self.executor = ThreadPoolExecutor(max_workers=max_workers)
         self.agent_timeout = agent_timeout
         self._running = False
+        self._reducer_errors: List[Dict[str, Any]] = []
+        self._task_revisions: Dict[str, int] = {}
+        self._terminal_task_states = {"completed", "failed", "cancelled"}
         self._hooks: Dict[str, List[Callable]] = {
             "pre_execute": [],
             "post_execute": [],
@@ -28,6 +31,75 @@ class OrchestrationEngine:
     def register_hook(self, event: str, callback: Callable) -> None:
         if event in self._hooks:
             self._hooks[event].append(callback)
+
+    @property
+    def reducer_errors(self) -> List[Dict[str, Any]]:
+        return list(self._reducer_errors)
+
+    def _record_reducer_error(
+        self,
+        task_id: str,
+        reason: str,
+        *,
+        attempted_state: str,
+        current_state: Optional[str],
+        expected_revision: int,
+        actual_revision: int,
+    ) -> None:
+        entry = {
+            "task_id": task_id,
+            "reason": reason,
+            "attempted_state": attempted_state,
+            "current_state": current_state,
+            "expected_revision": expected_revision,
+            "actual_revision": actual_revision,
+        }
+        self._reducer_errors.append(entry)
+        logger.warning(
+            "Reducer transition rejected for task %s: %s",
+            task_id,
+            reason,
+            extra={"reducer_error": entry},
+        )
+
+    def _reduce_task_state(
+        self,
+        task: Dict[str, Any],
+        next_state: str,
+        *,
+        expected_revision: Optional[int] = None,
+    ) -> bool:
+        task_id = task["id"]
+        current_state = task.get("state")
+        actual_revision = self._task_revisions.get(task_id, int(task.get("revision", 0)))
+        expected = actual_revision if expected_revision is None else expected_revision
+
+        if expected != actual_revision:
+            self._record_reducer_error(
+                task_id,
+                "stale_revision",
+                attempted_state=next_state,
+                current_state=current_state,
+                expected_revision=expected,
+                actual_revision=actual_revision,
+            )
+            return False
+        if current_state in self._terminal_task_states and current_state != next_state:
+            self._record_reducer_error(
+                task_id,
+                "terminal_state",
+                attempted_state=next_state,
+                current_state=current_state,
+                expected_revision=expected,
+                actual_revision=actual_revision,
+            )
+            return False
+
+        revision = actual_revision + 1
+        task["state"] = next_state
+        task["revision"] = revision
+        self._task_revisions[task_id] = revision
+        return True
 
     async def start(self) -> None:
         self._running = True
@@ -55,11 +127,15 @@ class OrchestrationEngine:
             if not agent:
                 raise ValueError(f"Agent {agent_id} not found")
 
+            if not self._reduce_task_state(task, "running"):
+                return
             self.registry.update_status(agent_id, AgentStatus.RUNNING)
             result = await asyncio.wait_for(
                 self._run_agent_task(agent, task),
                 timeout=self.agent_timeout,
             )
+            if not self._reduce_task_state(task, "completed"):
+                return
             self.registry.update_status(agent_id, AgentStatus.PAUSED)
 
             for hook in self._hooks["post_execute"]:
@@ -68,6 +144,8 @@ class OrchestrationEngine:
             logger.info(f"Task {task_id} completed successfully")
 
         except Exception as e:
+            self._reduce_task_state(task, "failed")
+            self.registry.update_status(agent_id, AgentStatus.FAILED)
             logger.error(f"Task {task_id} failed: {e}")
             for hook in self._hooks["on_error"]:
                 await hook(task, e)
